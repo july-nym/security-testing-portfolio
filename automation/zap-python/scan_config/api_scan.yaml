@@ -1,0 +1,21 @@
+# API scan policy — tuned for JSON/REST targets.
+#
+# API scanning is different from web scanning: there's no DOM to spider, so we drive ZAP
+# from an OpenAPI/Postman definition (imported separately) rather than crawling. Many
+# browser-oriented passive rules (CSP, anti-clickjacking) are noise on a pure JSON API,
+# so they're suppressed here to keep the signal clean.
+name: api_scan
+mode: active
+
+# Gate at HIGH for APIs. The high-value API findings we care about — BOLA/BFLA, auth
+# bypass — are mostly logic flaws that ZAP can't reliably auto-detect anyway; those are
+# covered by the targeted pytest suites in api-security/. ZAP's job here is catching the
+# injection/error-handling class, so we gate on HIGH and let the suites do the rest.
+alert_threshold: High
+
+spider: false        # no DOM to crawl; coverage comes from the API definition import
+ajax_spider: false
+
+ignored_alert_ids:
+  - "10020"   # X-Frame-Options missing — irrelevant for a non-browser JSON API
+  - "10038"   # CSP missing — same, not meaningful for a pure API response

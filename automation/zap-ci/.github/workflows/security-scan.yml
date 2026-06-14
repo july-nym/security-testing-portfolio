@@ -1,0 +1,129 @@
+# Security scanning pipeline.
+#
+# Two distinct triggers, two distinct intensities — this split is the whole design:
+#   * Pull requests  -> fast PASSIVE baseline. Gates the merge on HIGH findings.
+#   * Weekly schedule -> full ACTIVE scan. Too slow/aggressive to run per-push.
+#
+# Active scanning never runs on PRs: it sends attack payloads, takes 15-30 min, and would
+# make every PR miserable. Baseline is ~2 min and can't hurt the target.
+#
+# NOTE: to actually run this in a repo, move this file to .github/workflows/ at the repo
+# root. It lives under automation/zap-ci/ here so the portfolio keeps everything together.
+
+name: security-scan
+
+on:
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # 03:17 every Monday. Odd minute on purpose — avoids the top-of-hour runner stampede.
+    - cron: "17 3 * * 1"
+  workflow_dispatch: {}   # allow manual full-scan runs on demand
+
+permissions:
+  contents: read
+  pull-requests: write    # needed to post the scan-summary comment
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # PR gate: passive baseline only. Blocks merge on HIGH severity.
+  # ---------------------------------------------------------------------------
+  baseline:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start target (local Juice Shop)
+        # Scan our own ephemeral instance, never the shared public demo.
+        run: |
+          docker run -d --name juice-shop -p 3000:3000 bkimminich/juice-shop:v17.1.1
+          # Wait for the app to actually answer before scanning it.
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000 >/dev/null && break
+            sleep 2
+          done
+
+      - name: ZAP baseline scan
+        # The official baseline action is the right tool for the PR gate: passive, fast,
+        # and it produces the report artifact for us. -I = don't fail the action on
+        # warnings; we apply our own HIGH-only gate in the next step for clearer control.
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: "http://localhost:3000"
+          # -I: informational/warn don't fail here; -a: include the alpha passive rules.
+          cmd_options: "-I -a"
+          # Rules file lets us mark accepted alerts as IGNORE in-repo, reviewed via PR.
+          rules_file_name: ".zap/baseline-rules.tsv"
+          allow_issue_writing: false
+          artifact_name: zap-baseline-report
+
+      - name: Enforce HIGH-severity gate
+        if: always()
+        run: |
+          # The action writes report.json; fail the build only on HIGH risk alerts.
+          # Medium/Low are tracked but must not block a feature merge (see baseline.yaml).
+          HIGH=$(jq '[.site[].alerts[] | select(.riskcode=="3")] | length' report_json.json 2>/dev/null || echo 0)
+          echo "HIGH severity findings: $HIGH"
+          if [ "$HIGH" -gt 0 ]; then
+            echo "::error::Baseline scan found $HIGH HIGH-severity finding(s) — blocking merge."
+            exit 1
+          fi
+
+      - name: Comment scan summary on PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let body = '### 🛡️ ZAP Baseline Scan Summary\n\n';
+            try {
+              const report = JSON.parse(fs.readFileSync('report_json.json', 'utf8'));
+              const counts = { '3': 0, '2': 0, '1': 0, '0': 0 };
+              for (const site of report.site || []) {
+                for (const a of site.alerts || []) counts[a.riskcode] = (counts[a.riskcode] || 0) + 1;
+              }
+              body += `| Risk | Count |\n|------|-------|\n`;
+              body += `| 🔴 High | ${counts['3']} |\n`;
+              body += `| 🟠 Medium | ${counts['2']} |\n`;
+              body += `| 🟡 Low | ${counts['1']} |\n`;
+              body += `| ⚪ Informational | ${counts['0']} |\n\n`;
+              body += counts['3'] > 0
+                ? '❌ **HIGH findings present — merge blocked.** See the uploaded HTML report.'
+                : '✅ No HIGH findings. Medium/Low items tracked in the backlog.';
+            } catch (e) {
+              body += `_Could not parse scan report: ${e.message}_`;
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+  # ---------------------------------------------------------------------------
+  # Scheduled full active scan. Spider + ajax + active. Never on PRs.
+  # ---------------------------------------------------------------------------
+  full-active-scan:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start target (local Juice Shop)
+        run: |
+          docker run -d --name juice-shop -p 3000:3000 bkimminich/juice-shop:v17.1.1
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000 >/dev/null && break
+            sleep 2
+          done
+
+      - name: ZAP full scan (active)
+        # action-full-scan runs spider + active scan. This is the aggressive one — fine
+        # against our throwaway container, never against anything we don't own.
+        uses: zaproxy/action-full-scan@v0.12.0
+        with:
+          target: "http://localhost:3000"
+          cmd_options: "-j -a"   # -j: also run the ajax spider (Juice Shop is a SPA)
+          allow_issue_writing: false
+          artifact_name: zap-full-scan-report

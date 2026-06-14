@@ -1,0 +1,15 @@
+# Generated scan output — environment-specific, can contain target data. Never commit.
+web-security/reports/*
+!web-security/reports/.gitkeep
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+
+# ZAP session/state
+*.session
+*.session.*
+zap.log

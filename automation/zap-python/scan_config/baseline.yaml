@@ -1,0 +1,21 @@
+# Baseline scan policy — SAFE FOR CI.
+#
+# Passive only: ZAP analyses traffic it has already seen but sends no attack payloads.
+# This is the policy that runs on every pull request. It can't break a target and it's
+# fast (~2 min for Juice Shop), which is the whole point of putting it on the PR gate.
+name: baseline
+mode: passive
+
+# Gate at HIGH. Rationale: on a noisy passive baseline, Medium/Low findings (missing
+# headers, cookie flags) are real but shouldn't block a feature merge — they go on the
+# backlog. A HIGH passive finding (e.g. exposed secret, known-vuln library) is rare and
+# worth stopping the line for.
+alert_threshold: High
+
+spider: true
+ajax_spider: false   # passive baseline doesn't need full SPA crawl; keeps CI fast
+
+# Alerts we've triaged and accepted for this target (by ZAP plugin id). Keeping these
+# here — reviewed in PRs — beats silently lowering the threshold.
+ignored_alert_ids:
+  - "10096"   # Timestamp disclosure — noisy, low value on the demo target

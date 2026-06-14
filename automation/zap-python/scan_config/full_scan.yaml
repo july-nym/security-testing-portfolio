@@ -1,0 +1,17 @@
+# Full active scan policy — LOCAL / SCHEDULED ONLY. NOT FOR EVERY PUSH.
+#
+# Active scanning fires real injection/XSS/etc. payloads at the target. Only ever point
+# this at a target you own (the local Docker Juice Shop), never the shared public demo
+# and obviously never production. Runs weekly on a schedule, or on-demand.
+name: full_scan
+mode: active
+
+# Gate at MEDIUM here. An active scan is thorough and deliberate, so we hold it to a
+# higher bar than the PR baseline — a Medium active finding (e.g. reflected XSS on a
+# minor param) is worth a developer's attention before the weekly report goes out.
+alert_threshold: Medium
+
+spider: true
+ajax_spider: true    # Juice Shop is a SPA; without the ajax spider we miss most routes
+
+ignored_alert_ids: []

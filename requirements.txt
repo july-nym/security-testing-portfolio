@@ -1,0 +1,10 @@
+# Core tooling for the security testing suite.
+# Pinned to compatible ranges — security tooling drifts, and a scan you can't reproduce
+# is a scan you can't trust.
+
+python-owasp-zap-v2.4>=0.0.21   # official ZAP Python API client
+requests>=2.31.0
+PyJWT>=2.8.0                     # JWT crafting for auth tests (alg:none, tampering)
+PyYAML>=6.0                      # scan_config/*.yaml loading
+pytest>=7.4.0
+pytest-html>=4.1.0              # human-readable test reports for the suite itself

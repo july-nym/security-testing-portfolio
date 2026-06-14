@@ -1,0 +1,58 @@
+# Local security-testing lab.
+#
+# Everything here runs on an isolated bridge network so ZAP can reach the targets by
+# service name (e.g. http://juice-shop:3000) without exposing the targets to anything
+# outside this compose project. We DO publish ports to localhost for manual browsing.
+#
+# NOTE: the ZAP api key below is intentionally non-secret — this is a throwaway local
+# daemon. Never reuse a real key in a committed compose file.
+
+version: "3.8"
+
+services:
+  juice-shop:
+    # Pinned tag, not :latest — reproducible scans matter when you're diffing findings
+    # between runs. Bump deliberately, not implicitly.
+    image: bkimminich/juice-shop:v17.1.1
+    container_name: lab-juice-shop
+    ports:
+      - "3000:3000"
+    networks:
+      - sec-lab
+    restart: unless-stopped
+
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: lab-dvwa
+    ports:
+      - "8080:80"
+    networks:
+      - sec-lab
+    restart: unless-stopped
+    # First run: browse to http://localhost:8080, log in admin/password,
+    # then hit "Create / Reset Database". Set DVWA Security level to "low" for the lab.
+
+  zap:
+    image: zaproxy/zap-stable:2.15.0
+    container_name: lab-zap
+    # Run ZAP in headless daemon mode and expose the API on 8090.
+    # -config api.addrs.addr.* allows the API to be reached from other lab containers.
+    command: >
+      zap.sh -daemon -host 0.0.0.0 -port 8090
+      -config api.key=changeme-portfolio-key
+      -config api.addrs.addr.name=.*
+      -config api.addrs.addr.regex=true
+    ports:
+      - "8090:8090"
+    networks:
+      - sec-lab
+    volumes:
+      # Reports written by scans land here, mounted back to the repo's reports dir.
+      - ./web-security/reports:/zap/wrk:rw
+    depends_on:
+      - juice-shop
+    restart: unless-stopped
+
+networks:
+  sec-lab:
+    driver: bridge
